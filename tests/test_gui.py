@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from PIL import Image, ImageDraw
 
+from src.build import build_pyinstaller_args
 from src.core.processor import PRESET_FAVICON
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -45,6 +46,9 @@ def test_main_window_load_configure_and_export(qt_app: QApplication, tmp_path: P
 
         window.load_image(sample, source_name="sample.png")
         assert window._action_export.isEnabled()
+        assert window._btn_export_cta.isEnabled()
+        assert window._btn_export_toolbar.isEnabled()
+        assert window._btn_export_cta.objectName() == "primaryExportButton"
 
         # Select corners bg removal, squircle shape, backplate, stroke, and favicon preset
         window._combo_bg_mode.setCurrentIndex(window._combo_bg_mode.findData("corners"))
@@ -69,3 +73,47 @@ def test_main_window_load_configure_and_export(qt_app: QApplication, tmp_path: P
             assert sorted(ico.info.get("sizes", set())) == [(s, s) for s in PRESET_FAVICON]
     finally:
         window.close()
+
+
+def test_bottom_preview_tiles_render_and_update_live(qt_app: QApplication) -> None:
+    from src.gui.main_window import MainWindow
+
+    window = MainWindow()
+    try:
+        window.show()
+        qt_app.processEvents()
+
+        # Sidebar has no scroll area
+        assert window.findChild(QtWidgets.QScrollArea) is None
+
+        sample = Image.new("RGBA", (128, 128), (16, 185, 129, 255))
+        window.load_image(sample, source_name="solid.png")
+        qt_app.processEvents()
+
+        tile_64 = window._context_bar._tiles[64]
+        grabbed = tile_64._preview_box.grab().toImage()
+        center_color = grabbed.pixelColor(grabbed.width() // 2, grabbed.height() // 2)
+        assert center_color.green() > 150
+        assert center_color.red() < 50
+
+        # Enable bright red backplate and verify live update in the preview bar
+        window._backplate_color = (220, 38, 38, 255)
+        window._slider_padding.setValue(30)
+        window._check_backplate.setChecked(True)
+        window._update_preview_now()
+        qt_app.processEvents()
+
+        updated = tile_64._preview_box.grab().toImage()
+        edge_color = updated.pixelColor(10, 10)
+        assert edge_color.red() > 180
+        assert edge_color.green() < 70
+    finally:
+        window.close()
+
+
+def test_build_pyinstaller_args_uses_onefile_and_app_icon() -> None:
+    args = build_pyinstaller_args()
+    assert "--onefile" in args
+    assert "--windowed" in args
+    assert any(a.startswith("--icon=") and a.endswith("py-ico.ico") for a in args)
+    assert any(a.startswith("--add-data=") and "assets" in a for a in args)

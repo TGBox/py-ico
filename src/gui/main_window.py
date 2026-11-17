@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QScrollArea,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QToolBar,
@@ -47,12 +48,24 @@ from src.gui.widgets import (
     qimage_to_pil,
 )
 
-PREVIEW_SIZES_FOR_BAR: tuple[int, ...] = (16, 24, 32, 48, 64, 256)
+PREVIEW_SIZES_FOR_BAR: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)
 PRESET_MAP: dict[str, tuple[int, ...]] = {
     "windows": PRESET_WINDOWS,
     "favicon": PRESET_FAVICON,
     "minimal": PRESET_MINIMAL,
 }
+
+
+def get_app_icon_path() -> Path | None:
+    """Return the path to assets/py-ico.ico in dev or PyInstaller bundle mode."""
+    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+    bundled = base_dir / "assets" / "py-ico.ico"
+    if bundled.is_file():
+        return bundled
+    cwd_fallback = Path.cwd() / "assets" / "py-ico.ico"
+    if cwd_fallback.is_file():
+        return cwd_fallback
+    return None
 
 
 def _color_swatch_style(color: tuple[int, int, int, int] | tuple[int, int, int]) -> str:
@@ -71,7 +84,10 @@ class MainWindow(QMainWindow):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("py-ico – Icon Generator")
-        self.resize(1120, 740)
+        self.resize(1260, 820)
+        icon_path = get_app_icon_path()
+        if icon_path is not None:
+            self.setWindowIcon(QIcon(str(icon_path)))
 
         self._source_image: Image.Image | None = None
         self._preview_source: Image.Image | None = None
@@ -127,10 +143,19 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
-        self._action_export = QAction("Als .ico speichern…", self)
+        spacer = QWidget(toolbar)
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(spacer)
+
+        self._action_export = QAction("Icon erstellen (.ico speichern)…", self)
         self._action_export.setToolTip("Multi-Size-.ico-Datei exportieren (Strg+S)")
         self._action_export.triggered.connect(self._on_export_clicked)
-        toolbar.addAction(self._action_export)
+
+        self._btn_export_toolbar = QPushButton("Icon erstellen (.ico speichern)…", toolbar)
+        self._btn_export_toolbar.setObjectName("primaryExportButton")
+        self._btn_export_toolbar.setToolTip("Multi-Size-.ico-Datei exportieren (Strg+S)")
+        self._btn_export_toolbar.clicked.connect(self._on_export_clicked)
+        toolbar.addWidget(self._btn_export_toolbar)
 
     def _setup_central_ui(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
@@ -171,32 +196,37 @@ class MainWindow(QMainWindow):
         self._canvas.set_background_mode(self._context_bar.background_mode)
         left_layout.addWidget(self._context_bar)
 
-        # Right side: scrollable settings panel
-        scroll = QScrollArea(splitter)
-        scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(360)
-        scroll.setMaximumWidth(450)
-
-        controls_container = QWidget(scroll)
+        # Right side: full-height settings sidebar without scrollbars
+        controls_container = QWidget(splitter)
+        controls_container.setMinimumWidth(470)
         controls_layout = QVBoxLayout(controls_container)
-        controls_layout.setContentsMargins(10, 10, 10, 10)
-        controls_layout.setSpacing(10)
+        controls_layout.setContentsMargins(10, 8, 10, 10)
+        controls_layout.setSpacing(8)
 
         controls_layout.addWidget(self._build_bg_group(controls_container))
         controls_layout.addWidget(self._build_geometry_group(controls_container))
         controls_layout.addWidget(self._build_style_group(controls_container))
         controls_layout.addWidget(self._build_sizes_group(controls_container))
+
+        self._btn_export_cta = QPushButton("Icon erstellen (.ico speichern)…", controls_container)
+        self._btn_export_cta.setObjectName("primaryExportButton")
+        self._btn_export_cta.setMinimumHeight(42)
+        self._btn_export_cta.setToolTip("Multi-Size-.ico-Datei exportieren (Strg+S)")
+        self._btn_export_cta.clicked.connect(self._on_export_clicked)
+        controls_layout.addWidget(self._btn_export_cta)
         controls_layout.addStretch(1)
 
-        scroll.setWidget(controls_container)
         splitter.addWidget(left_panel)
-        splitter.addWidget(scroll)
+        splitter.addWidget(controls_container)
+        splitter.setChildrenCollapsible(False)
         splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([760, 500])
 
     def _build_bg_group(self, parent: QWidget) -> QGroupBox:
-        group = QGroupBox("1. Freistellen & Hintergrund", parent)
+        group = QGroupBox("1. Freistellen && Hintergrund", parent)
         form = QFormLayout(group)
+        form.setVerticalSpacing(6)
 
         self._combo_bg_mode = QComboBox(group)
         self._combo_bg_mode.addItem("Aus (Original behalten)", "none")
@@ -235,8 +265,9 @@ class MainWindow(QMainWindow):
         return group
 
     def _build_geometry_group(self, parent: QWidget) -> QGroupBox:
-        group = QGroupBox("2. Zuschneiden & Abstand", parent)
+        group = QGroupBox("2. Zuschneiden && Abstand", parent)
         form = QFormLayout(group)
+        form.setVerticalSpacing(6)
 
         self._check_auto_trim = QCheckBox("Leere Ränder automatisch abschneiden", group)
         self._check_auto_trim.setChecked(True)
@@ -263,8 +294,9 @@ class MainWindow(QMainWindow):
         return group
 
     def _build_style_group(self, parent: QWidget) -> QGroupBox:
-        group = QGroupBox("3. Form & Dark-Mode-Kontrast", parent)
+        group = QGroupBox("3. Form && Dark-Mode-Kontrast", parent)
         form = QFormLayout(group)
+        form.setVerticalSpacing(6)
 
         self._combo_shape = QComboBox(group)
         self._combo_shape.addItem("Keine (Quadrat)", "none")
@@ -317,8 +349,9 @@ class MainWindow(QMainWindow):
         return group
 
     def _build_sizes_group(self, parent: QWidget) -> QGroupBox:
-        group = QGroupBox("4. ICO-Größen & Qualität", parent)
+        group = QGroupBox("4. ICO-Größen && Qualität", parent)
         layout = QVBoxLayout(group)
+        layout.setSpacing(6)
 
         preset_row = QHBoxLayout()
         preset_row.addWidget(QLabel("Preset:", group))
@@ -391,6 +424,8 @@ class MainWindow(QMainWindow):
 
         has_image = self._source_image is not None
         self._action_export.setEnabled(has_image)
+        self._btn_export_toolbar.setEnabled(has_image)
+        self._btn_export_cta.setEnabled(has_image)
         self._action_pipette.setEnabled(has_image)
         self._btn_bg_pipette.setEnabled(has_image)
 

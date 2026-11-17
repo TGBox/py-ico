@@ -3,9 +3,10 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from src.gui.main_window import MainWindow
+from src.gui.main_window import MainWindow, get_app_icon_path
 
 APP_STYLESHEET = """
 QMainWindow, QWidget {
@@ -36,6 +37,27 @@ QToolButton:checked, QPushButton:checked {
 QToolButton:disabled, QPushButton:disabled {
     color: #71717A;
     background-color: #1F1F23;
+}
+QPushButton#primaryExportButton {
+    background-color: #10B981;
+    border: 1px solid #34D399;
+    border-radius: 6px;
+    color: #FFFFFF;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 7px 16px;
+}
+QPushButton#primaryExportButton:hover {
+    background-color: #059669;
+    border-color: #6EE7B7;
+}
+QPushButton#primaryExportButton:pressed {
+    background-color: #047857;
+}
+QPushButton#primaryExportButton:disabled {
+    background-color: #27272A;
+    border-color: #3F3F46;
+    color: #71717A;
 }
 QGroupBox {
     border: 1px solid #3F3F46;
@@ -76,6 +98,9 @@ def run_gui(argv: Sequence[str] | None = None) -> int:
         app.setApplicationName("py-ico")
         app.setStyle("Fusion")
         app.setStyleSheet(APP_STYLESHEET)
+        icon_path = get_app_icon_path()
+        if icon_path is not None:
+            app.setWindowIcon(QIcon(str(icon_path)))
 
     window = MainWindow()
     window.show()

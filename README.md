@@ -23,6 +23,8 @@ Eine schlanke Python-Desktop-App und CLI-Anwendung, um aus beliebigen Eingabebil
 
 ```text
 py-ico/
+├── assets/
+│   └── py-ico.ico
 ├── docs/ideas/py-ico.md
 ├── src/
 │   ├── core/
@@ -43,6 +45,7 @@ py-ico/
 │   ├── test_gui.py
 │   ├── test_main.py
 │   └── test_processor.py
+├── build.py
 ├── pyproject.toml
 └── README.md
 ```
@@ -67,8 +70,10 @@ uv run py-ico --help
 uv run pytest
 uv run lint
 
-# Windows-Executable mit PyInstaller erstellen
+# Einzelne Windows-Executable (dist/py-ico.exe) inkl. App-Icon (assets/py-ico.ico) erstellen
 uv run build
+# oder direkt:
+uv run python build.py
 ```
 
 ## CLI-Beispiele

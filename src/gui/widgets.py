@@ -197,6 +197,47 @@ class InteractivePreviewWidget(QWidget):
         painter.drawPixmap(self._image_rect, self._pixmap)
 
 
+class _TileCanvas(QWidget):
+    """Canvas widget that paints a single real-size icon preview directly onto itself."""
+
+    def __init__(self, display_px: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._display_px = display_px
+        self._bg_mode: PreviewBgMode = "dark"
+        self._pixmap: QPixmap | None = None
+        self._active = True
+        box_size = max(display_px + 12, 36)
+        self.setFixedSize(box_size, box_size)
+
+    def set_state(
+        self,
+        pixmap: QPixmap | None,
+        bg_mode: PreviewBgMode,
+        active: bool,
+    ) -> None:
+        self._pixmap = pixmap
+        self._bg_mode = bg_mode
+        self._active = active
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        rect = self.rect()
+        _draw_background(painter, rect, self._bg_mode, tile_size=8)
+        painter.setPen(QPen(QColor("#52525B" if self._active else "#27272A"), 1))
+        painter.drawRect(rect.adjusted(0, 0, -1, -1))
+
+        if self._pixmap is not None and not self._pixmap.isNull():
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            target_w = min(self._display_px, rect.width() - 4)
+            target_h = min(self._display_px, rect.height() - 4)
+            x = (rect.width() - target_w) // 2
+            y = (rect.height() - target_h) // 2
+            if not self._active:
+                painter.setOpacity(0.35)
+            painter.drawPixmap(QRect(x, y, target_w, target_h), self._pixmap)
+
+
 class _SizeTile(QWidget):
     """Single real-size icon preview tile."""
 
@@ -207,19 +248,16 @@ class _SizeTile(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self._display_px = display_px
         self._bg_mode: PreviewBgMode = "dark"
         self._pixmap: QPixmap | None = None
         self._active = True
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self._preview_box = QWidget(self)
-        box_size = max(display_px + 12, 36)
-        self._preview_box.setFixedSize(box_size, box_size)
+        self._preview_box = _TileCanvas(display_px, self)
 
         self._label = QLabel(label_text, self)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -242,23 +280,11 @@ class _SizeTile(QWidget):
             if active
             else "font-size: 11px; color: #71717A;"
         )
-        self.update()
+        self._preview_box.set_state(self._pixmap, self._bg_mode, self._active)
 
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        painter = QPainter(self)
-        box_geo = self._preview_box.geometry()
-        _draw_background(painter, box_geo, self._bg_mode, tile_size=8)
-        painter.setPen(QPen(QColor("#3F3F46" if self._active else "#27272A"), 1))
-        painter.drawRect(box_geo.adjusted(0, 0, -1, -1))
-
-        if self._pixmap is not None and not self._pixmap.isNull():
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            target_w = min(self._display_px, box_geo.width() - 4)
-            target_h = min(self._display_px, box_geo.height() - 4)
-            x = box_geo.x() + (box_geo.width() - target_w) // 2
-            y = box_geo.y() + (box_geo.height() - target_h) // 2
-            painter.drawPixmap(QRect(x, y, target_w, target_h), self._pixmap)
+    def set_background_mode(self, bg_mode: PreviewBgMode) -> None:
+        self._bg_mode = bg_mode
+        self._preview_box.set_state(self._pixmap, self._bg_mode, self._active)
 
 
 class RealContextPreviewBar(QWidget):
@@ -272,7 +298,8 @@ class RealContextPreviewBar(QWidget):
         (32, 32, "32×32"),
         (48, 48, "48×48"),
         (64, 64, "64×64"),
-        (256, 72, "256×256"),
+        (128, 68, "128×128"),
+        (256, 80, "256×256"),
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -308,7 +335,7 @@ class RealContextPreviewBar(QWidget):
         root.addLayout(header)
 
         tiles_row = QHBoxLayout()
-        tiles_row.setSpacing(8)
+        tiles_row.setSpacing(6)
         for icon_size, display_px, label in self.DISPLAY_SPECS:
             tile = _SizeTile(label, display_px, self)
             self._tiles[icon_size] = tile
@@ -326,6 +353,8 @@ class RealContextPreviewBar(QWidget):
             mode = sender.property("bgMode")
             if mode in ("dark", "light", "checker"):
                 self._bg_mode = mode
+                for tile in self._tiles.values():
+                    tile.set_background_mode(mode)
                 self.background_changed.emit(mode)
 
     def update_frames(
@@ -342,4 +371,4 @@ class RealContextPreviewBar(QWidget):
             )
 
     def sizeHint(self) -> QSize:
-        return QSize(560, 140)
+        return QSize(680, 155)
