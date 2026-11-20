@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from PIL import Image, UnidentifiedImageError
+from PIL import UnidentifiedImageError
 
 from src.core.processor import (
     ALL_ICO_SIZES,
@@ -17,6 +17,7 @@ from src.core.processor import (
     export_ico,
     parse_hex_color,
 )
+from src.core.svg_loader import SvgRenderError, load_image_file
 
 PRESETS: dict[str, tuple[int, ...]] = {
     "windows": PRESET_WINDOWS,
@@ -55,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
         "input",
         nargs="?",
         type=Path,
-        help="Pfad zum Eingabebild (z. B. PNG, JPG, WebP, BMP).",
+        help="Pfad zum Eingabebild (z. B. PNG, JPG, WebP, BMP, SVG, SVGZ).",
     )
     parser.add_argument(
         "-o",
@@ -132,6 +133,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=3.0,
         help="Konturdicke in Prozent der Icon-Größe (0.5 bis 12.0, Standard: 3.0).",
+    )
+    parser.add_argument(
+        "--svg-color",
+        type=str,
+        default=None,
+        help="Färbt SVG-Eingaben um (ersetzt currentColor oder färbt monochrom ein, #RRGGBB[AA]).",
     )
     parser.add_argument(
         "--no-crisp",
@@ -216,15 +223,19 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
 
     try:
         config = _config_from_args(args)
+        svg_color = parse_hex_color(args.svg_color) if args.svg_color is not None else None
     except ValueError as exc:
         print(f"Fehler in den Parametern: {exc}", file=sys.stderr)
         return 1
 
     try:
-        with Image.open(input_path) as loaded:
-            export_ico(loaded, output_path, config)
-    except UnidentifiedImageError:
-        print(f"Fehler: Datei konnte nicht als Bild gelesen werden: {input_path}", file=sys.stderr)
+        loaded = load_image_file(input_path, svg_color=svg_color)
+        export_ico(loaded, output_path, config)
+    except (UnidentifiedImageError, SvgRenderError) as exc:
+        print(
+            f"Fehler: Datei konnte nicht als Bild gelesen werden: {input_path} ({exc})",
+            file=sys.stderr,
+        )
         return 1
     except OSError as exc:
         print(f"Fehler beim Lesen oder Speichern: {exc}", file=sys.stderr)

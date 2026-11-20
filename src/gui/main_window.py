@@ -40,6 +40,13 @@ from src.core.processor import (
     generate_icon_sizes,
     process_master_image,
 )
+from src.core.svg_loader import (
+    SvgRenderError,
+    is_svg_markup,
+    is_svg_path,
+    read_svg_text,
+    render_svg_to_image,
+)
 from src.gui.widgets import (
     SUPPORTED_IMAGE_SUFFIXES,
     InteractivePreviewWidget,
@@ -93,10 +100,12 @@ class MainWindow(QMainWindow):
         self._preview_source: Image.Image | None = None
         self._source_path: Path | None = None
         self._source_name: str = "icon"
+        self._svg_markup: str | None = None
 
         self._bg_target_color: tuple[int, int, int] = (255, 255, 255)
         self._backplate_color: tuple[int, int, int, int] = (30, 41, 59, 255)
         self._stroke_color: tuple[int, int, int, int] = (255, 255, 255, 255)
+        self._svg_color: tuple[int, int, int, int] = (255, 255, 255, 255)
         self._show_original = False
 
         self._preview_timer = QTimer(self)
@@ -297,6 +306,7 @@ class MainWindow(QMainWindow):
         group = QGroupBox("3. Form && Dark-Mode-Kontrast", parent)
         form = QFormLayout(group)
         form.setVerticalSpacing(6)
+        self._style_form = form
 
         self._combo_shape = QComboBox(group)
         self._combo_shape.addItem("Keine (Quadrat)", "none")
@@ -345,6 +355,20 @@ class MainWindow(QMainWindow):
         sw_row.addWidget(self._slider_stroke_width, stretch=1)
         sw_row.addWidget(self._label_stroke_width)
         form.addRow("Konturdicke:", sw_row)
+
+        self._svg_color_container = QWidget(group)
+        svg_color_row = QHBoxLayout(self._svg_color_container)
+        svg_color_row.setContentsMargins(0, 0, 0, 0)
+        self._check_svg_color = QCheckBox("SVG umfärben", self._svg_color_container)
+        self._check_svg_color.setToolTip(
+            "Ersetzt currentColor oder färbt monochrome SVGs unter Erhalt der Transparenz um"
+        )
+        self._check_svg_color.toggled.connect(self._on_svg_color_setting_changed)
+        self._btn_svg_color = QPushButton("Farbe", self._svg_color_container)
+        self._btn_svg_color.clicked.connect(self._pick_svg_color_dialog)
+        svg_color_row.addWidget(self._check_svg_color)
+        svg_color_row.addWidget(self._btn_svg_color)
+        form.addRow("SVG-Farbe:", self._svg_color_container)
 
         return group
 
@@ -420,6 +444,14 @@ class MainWindow(QMainWindow):
         self._btn_stroke_color.setStyleSheet(_color_swatch_style(self._stroke_color))
         self._btn_stroke_color.setText(
             f"#{self._stroke_color[0]:02X}{self._stroke_color[1]:02X}{self._stroke_color[2]:02X}"
+        )
+
+        is_svg = self._svg_markup is not None
+        self._style_form.setRowVisible(self._svg_color_container, is_svg)
+        self._btn_svg_color.setEnabled(is_svg and self._check_svg_color.isChecked())
+        self._btn_svg_color.setStyleSheet(_color_swatch_style(self._svg_color))
+        self._btn_svg_color.setText(
+            f"#{self._svg_color[0]:02X}{self._svg_color[1]:02X}{self._svg_color[2]:02X}"
         )
 
         has_image = self._source_image is not None
@@ -498,6 +530,39 @@ class MainWindow(QMainWindow):
             self._stroke_color = (chosen.red(), chosen.green(), chosen.blue(), chosen.alpha())
             self._sync_control_states()
             self._schedule_preview_update()
+
+    def _pick_svg_color_dialog(self) -> None:
+        initial = QColor(*self._svg_color)
+        chosen = QColorDialog.getColor(
+            initial,
+            self,
+            "SVG-Farbe wählen",
+            QColorDialog.ColorDialogOption.ShowAlphaChannel,
+        )
+        if chosen.isValid():
+            self._svg_color = (chosen.red(), chosen.green(), chosen.blue(), chosen.alpha())
+            self._rerender_svg_source()
+            self._sync_control_states()
+            self._schedule_preview_update()
+
+    def _on_svg_color_setting_changed(self) -> None:
+        self._rerender_svg_source()
+        self._sync_control_states()
+        self._schedule_preview_update()
+
+    def _rerender_svg_source(self) -> None:
+        if self._svg_markup is None:
+            return
+        active_color = self._svg_color if self._check_svg_color.isChecked() else None
+        try:
+            rendered = render_svg_to_image(self._svg_markup, color=active_color)
+        except SvgRenderError:
+            return
+        self._source_image = rendered
+        preview = rendered.copy()
+        if max(preview.width, preview.height) > 1024:
+            preview.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        self._preview_source = preview
 
     def _on_preset_changed(self) -> None:
         preset_key = self._combo_preset.currentData()
@@ -584,6 +649,7 @@ class MainWindow(QMainWindow):
         self._bg_target_color = (255, 255, 255)
         self._backplate_color = (30, 41, 59, 255)
         self._stroke_color = (255, 255, 255, 255)
+        self._svg_color = (255, 255, 255, 255)
 
         self._combo_bg_mode.setCurrentIndex(0)
         self._slider_tolerance.setValue(30)
@@ -596,6 +662,10 @@ class MainWindow(QMainWindow):
         self._check_backplate.setChecked(False)
         self._check_stroke.setChecked(False)
         self._slider_stroke_width.setValue(6)
+        self._check_svg_color.blockSignals(True)
+        self._check_svg_color.setChecked(False)
+        self._check_svg_color.blockSignals(False)
+        self._rerender_svg_source()
         self._combo_preset.setCurrentIndex(0)
         self._on_preset_changed()
         self._check_crisp.setChecked(True)
@@ -605,14 +675,13 @@ class MainWindow(QMainWindow):
         self._schedule_preview_update()
         self.statusBar().showMessage("Einstellungen auf Standard zurückgesetzt.")
 
-    def load_image(
+    def _apply_loaded_image(
         self,
-        image: Image.Image,
-        source_name: str = "icon",
-        source_path: Path | None = None,
+        normalized: Image.Image,
+        source_name: str,
+        source_path: Path | None,
+        is_svg: bool,
     ) -> None:
-        """Load a Pillow image into the editor and refresh previews."""
-        normalized = ImageOps.exif_transpose(image).convert("RGBA")
         self._source_image = normalized
         self._source_path = source_path
         self._source_name = source_name
@@ -622,20 +691,71 @@ class MainWindow(QMainWindow):
             preview.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
         self._preview_source = preview
 
-        self._image_info_label.setText(f"{source_name} ({normalized.width}×{normalized.height} px)")
+        size_suffix = (
+            f"SVG → {normalized.width}×{normalized.height} px"
+            if is_svg
+            else f"{normalized.width}×{normalized.height} px"
+        )
+        self._image_info_label.setText(f"{source_name} ({size_suffix})")
         self._action_pipette.setChecked(False)
         self._set_show_original(False)
         self._sync_control_states()
         self._update_preview_now()
         self.statusBar().showMessage(f"Bild geladen: {source_name}")
 
-    def load_file(self, path: Path) -> bool:
-        """Load an image file from disk and display errors in German if loading fails."""
+    def load_image(
+        self,
+        image: Image.Image,
+        source_name: str = "icon",
+        source_path: Path | None = None,
+    ) -> None:
+        """Load a Pillow image into the editor and refresh previews."""
+        self._svg_markup = None
+        normalized = ImageOps.exif_transpose(image).convert("RGBA")
+        self._apply_loaded_image(
+            normalized,
+            source_name=source_name,
+            source_path=source_path,
+            is_svg=False,
+        )
+
+    def load_svg_markup(
+        self,
+        svg_text: str,
+        source_name: str = "Zwischenablage.svg",
+        source_path: Path | None = None,
+    ) -> bool:
+        """Rasterize and load SVG XML markup into the editor."""
+        active_color = self._svg_color if self._check_svg_color.isChecked() else None
         try:
+            rendered = render_svg_to_image(svg_text, color=active_color)
+        except SvgRenderError as exc:
+            QMessageBox.critical(
+                self,
+                "Fehler beim Öffnen",
+                f"Die SVG-Grafik konnte nicht geladen werden:\n{source_name}\n\nDetails: {exc}",
+            )
+            return False
+
+        self._svg_markup = svg_text
+        self._apply_loaded_image(
+            rendered,
+            source_name=source_name,
+            source_path=source_path,
+            is_svg=True,
+        )
+        return True
+
+    def load_file(self, path: Path) -> bool:
+        """Load an image or SVG file from disk and display errors in German if loading fails."""
+        try:
+            if is_svg_path(path):
+                svg_text = read_svg_text(path)
+                return self.load_svg_markup(svg_text, source_name=path.name, source_path=path)
             with Image.open(path) as img:
                 self.load_image(img, source_name=path.name, source_path=path)
             return True
-        except (FileNotFoundError, UnidentifiedImageError, OSError) as exc:
+        except (FileNotFoundError, UnidentifiedImageError, SvgRenderError, OSError) as exc:
             QMessageBox.critical(
                 self,
                 "Fehler beim Öffnen",
@@ -644,7 +764,7 @@ class MainWindow(QMainWindow):
             return False
 
     def paste_from_clipboard(self) -> bool:
-        """Paste an image or local image file URL from the system clipboard."""
+        """Paste an image, local image file URL, or SVG markup from the system clipboard."""
         clipboard = QApplication.clipboard()
         mime = clipboard.mimeData()
         if mime is not None:
@@ -659,6 +779,10 @@ class MainWindow(QMainWindow):
                         path = Path(url.toLocalFile())
                         if path.suffix.lower() in SUPPORTED_IMAGE_SUFFIXES:
                             return self.load_file(path)
+            if mime.hasText():
+                text = mime.text()
+                if is_svg_markup(text):
+                    return self.load_svg_markup(text, source_name="Zwischenablage.svg")
 
         self.statusBar().showMessage("Kein Bild in der Zwischenablage gefunden.")
         return False
@@ -674,7 +798,9 @@ class MainWindow(QMainWindow):
             self,
             "Eingabebild auswählen",
             str(self._source_path.parent) if self._source_path else "",
-            "Bilder (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.ico);;Alle Dateien (*.*)",
+            "Bilder (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.ico *.svg *.svgz);;"
+            "SVG-Vektorgrafiken (*.svg *.svgz);;"
+            "Alle Dateien (*.*)",
         )
         if file_path:
             self.load_file(Path(file_path))

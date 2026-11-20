@@ -20,6 +20,9 @@ def build_pyinstaller_args(project_root: Path | None = None) -> list[str]:
         "--onefile",
         "--windowed",
         "--hidden-import=src.gui.app",
+        "--hidden-import=PySide6.QtSvg",
+        "--hidden-import=resvg_py",
+        "--collect-binaries=resvg_py",
         "--name=py-ico",
         f"--specpath={spec_dir}",
     ]

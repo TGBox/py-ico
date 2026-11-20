@@ -115,5 +115,57 @@ def test_build_pyinstaller_args_uses_onefile_and_app_icon() -> None:
     args = build_pyinstaller_args()
     assert "--onefile" in args
     assert "--windowed" in args
+    assert "--hidden-import=PySide6.QtSvg" in args
+    assert "--hidden-import=resvg_py" in args
     assert any(a.startswith("--icon=") and a.endswith("py-ico.ico") for a in args)
     assert any(a.startswith("--add-data=") and "assets" in a for a in args)
+
+
+def test_main_window_svg_file_color_override_and_clipboard(
+    qt_app: QApplication, tmp_path: Path
+) -> None:
+    from src.gui.main_window import MainWindow
+    from src.gui.widgets import SUPPORTED_IMAGE_SUFFIXES
+
+    assert ".svg" in SUPPORTED_IMAGE_SUFFIXES
+    assert ".svgz" in SUPPORTED_IMAGE_SUFFIXES
+
+    svg_text = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect x="8" y="8" width="48" height="48" fill="currentColor"/>'
+        "</svg>"
+    )
+    svg_path = tmp_path / "icon.svg"
+    svg_path.write_text(svg_text, encoding="utf-8")
+
+    window = MainWindow()
+    try:
+        # Initially hidden when no SVG is loaded
+        assert not window._style_form.isRowVisible(window._svg_color_container)
+
+        assert window.load_file(svg_path) is True
+        assert window._style_form.isRowVisible(window._svg_color_container)
+        assert "SVG →" in window._image_info_label.text()
+
+        # Recolor SVG to bright green
+        window._svg_color = (0, 220, 0, 255)
+        window._check_svg_color.setChecked(True)
+        assert window._source_image is not None
+        r, g, b, a = window._source_image.getpixel((512, 512))
+        assert a == 255 and g > 200 and r < 30 and b < 30
+
+        out_ico = tmp_path / "svg_gui.ico"
+        window.export_to_path(out_ico)
+        assert out_ico.is_file()
+
+        # Loading a raster image hides the SVG color row again
+        raster = Image.new("RGBA", (64, 64), (10, 20, 30, 255))
+        window.load_image(raster, source_name="raster.png")
+        assert not window._style_form.isRowVisible(window._svg_color_container)
+
+        # Pasting SVG markup from clipboard loads it as SVG
+        qt_app.clipboard().setText(svg_text)
+        assert window.paste_from_clipboard() is True
+        assert window._style_form.isRowVisible(window._svg_color_container)
+    finally:
+        window.close()

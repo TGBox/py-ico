@@ -65,3 +65,50 @@ def test_cli_invalid_hex_color_returns_error(tmp_path: Path, capsys) -> None:
     captured = capsys.readouterr()
     assert code == 1
     assert "Fehler" in captured.err
+
+
+def test_cli_exports_svg_with_color_override(tmp_path: Path, capsys) -> None:
+    input_svg = tmp_path / "vector.svg"
+    output_ico = tmp_path / "vector.ico"
+    input_svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect x="8" y="8" width="48" height="48" fill="currentColor"/>'
+        "</svg>",
+        encoding="utf-8",
+    )
+
+    code = run_cli(
+        [
+            str(input_svg),
+            "-o",
+            str(output_ico),
+            "--svg-color",
+            "#FF0000",
+            "--padding",
+            "0",
+            "--sizes",
+            "32,64",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert code == 0
+    assert output_ico.is_file()
+    assert "Icon erfolgreich erstellt" in captured.out
+
+    with Image.open(output_ico) as ico:
+        assert sorted(ico.info.get("sizes", set())) == [(32, 32), (64, 64)]
+        ico.size = (64, 64)
+        rgba = ico.convert("RGBA")
+        r, g, b, a = rgba.getpixel((32, 32))
+        assert a == 255
+        assert r > 220 and g < 30 and b < 30
+
+
+def test_cli_invalid_svg_returns_error(tmp_path: Path, capsys) -> None:
+    bad_svg = tmp_path / "broken.svg"
+    bad_svg.write_text("definitely not xml", encoding="utf-8")
+    code = run_cli([str(bad_svg)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Fehler" in captured.err

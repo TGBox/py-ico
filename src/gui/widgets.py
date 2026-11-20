@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 PreviewBgMode = Literal["dark", "light", "checker"]
 SUPPORTED_IMAGE_SUFFIXES: frozenset[str] = frozenset(
-    {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico"}
+    {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".svg", ".svgz"}
 )
 
 
