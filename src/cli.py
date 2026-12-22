@@ -17,6 +17,7 @@ from src.core.processor import (
     export_ico,
     parse_hex_color,
 )
+from src.core.recolor import RecolorRule
 from src.core.svg_loader import SvgRenderError, load_image_file
 
 PRESETS: dict[str, tuple[int, ...]] = {
@@ -44,6 +45,17 @@ def _parse_sizes(raw: str) -> tuple[int, ...]:
             raise ValueError(f"Ungültige Icon-Größe '{val}' (erlaubt: 1 bis 256).")
         sizes.append(val)
     return tuple(sorted(set(sizes)))
+
+
+def _parse_recolor(raw: str, tolerance: int) -> RecolorRule:
+    source, separator, target = raw.partition("=")
+    if not separator:
+        raise ValueError(f"Ungültige Umfärbung '{raw}' (erwartet: #ALT=#NEU).")
+    return RecolorRule(
+        source_color=parse_hex_color(source)[:3],
+        target_color=parse_hex_color(target)[:3],
+        tolerance=max(0, min(255, tolerance)),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,6 +98,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--global-bg",
         action="store_true",
         help="Hintergrundfarbe bildweit statt nur vom Rand zusammenhängend entfernen.",
+    )
+    parser.add_argument(
+        "--recolor",
+        action="append",
+        default=[],
+        metavar="#ALT=#NEU",
+        help="Färbt eine Farbe bildweit um (#RRGGBB=#RRGGBB, mehrfach verwendbar).",
+    )
+    parser.add_argument(
+        "--recolor-tolerance",
+        type=int,
+        default=30,
+        help="Farbtoleranz für --recolor (0 bis 255, Standard: 30).",
     )
     parser.add_argument(
         "--no-trim",
@@ -186,6 +211,7 @@ def _config_from_args(args: argparse.Namespace) -> IconConfig:
         bg_target_color=bg_target,
         bg_tolerance=max(0, min(255, args.tolerance)),
         bg_contiguous=not args.global_bg,
+        recolor_rules=tuple(_parse_recolor(raw, args.recolor_tolerance) for raw in args.recolor),
         auto_trim=not args.no_trim,
         crop_mode=args.crop,
         padding_percent=max(0, min(45, args.padding)),

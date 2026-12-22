@@ -19,6 +19,7 @@ from src.core.processor import (
     save_ico_frames,
     trim_transparent,
 )
+from src.core.recolor import RecolorRule, color_region_mask, recolor_regions
 
 __all__ = [
     "ALL_ICO_SIZES",
@@ -28,8 +29,10 @@ __all__ = [
     "BgRemovalMode",
     "CropMode",
     "IconConfig",
+    "RecolorRule",
     "ShapeMask",
     "apply_stroke",
+    "color_region_mask",
     "create_shape_mask",
     "detect_corner_color",
     "export_ico",
@@ -37,6 +40,7 @@ __all__ = [
     "generate_icon_sizes",
     "parse_hex_color",
     "process_master_image",
+    "recolor_regions",
     "remove_background",
     "save_ico_frames",
     "trim_transparent",

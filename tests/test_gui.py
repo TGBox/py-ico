@@ -169,3 +169,76 @@ def test_main_window_svg_file_color_override_and_clipboard(
         assert window._style_form.isRowVisible(window._svg_color_container)
     finally:
         window.close()
+
+
+def test_recolor_region_by_clicking(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QColor
+    from PySide6.QtTest import QTest
+
+    from src.gui.main_window import MainWindow
+
+    chosen = QColor(30, 60, 220)
+    monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", lambda *args, **kwargs: chosen)
+
+    # Larger than the preview, so the export has to map the picked point to full resolution
+    sample = Image.new("RGBA", (2000, 2000), (255, 255, 255, 255))
+    draw = ImageDraw.Draw(sample)
+    draw.rectangle((200, 200, 800, 1800), fill=(220, 30, 30, 255))
+    draw.rectangle((1200, 200, 1800, 1800), fill=(220, 30, 30, 255))
+
+    window = MainWindow()
+
+    def click_region(rel_x: float, rel_y: float) -> None:
+        window._btn_recolor_pick.click()
+        window._update_preview_now()
+        window._canvas.grab()
+        rect = window._canvas._image_rect
+        pos = QPoint(
+            rect.x() + int(rel_x * rect.width()),
+            rect.y() + int(rel_y * rect.height()),
+        )
+        QTest.mouseClick(window._canvas, Qt.MouseButton.LeftButton, pos=pos)
+
+    def export_colors() -> tuple[tuple[int, ...], tuple[int, ...]]:
+        out = tmp_path / "recolor.ico"
+        window.export_to_path(out)
+        with Image.open(out) as ico:
+            rgb = ico.convert("RGB")
+        return rgb.getpixel((64, 128)), rgb.getpixel((192, 128))
+
+    try:
+        window.show()
+        window.load_image(sample)
+        window._slider_padding.setValue(0)
+
+        click_region(0.25, 0.5)
+        assert len(window._recolor_rules) == 1
+        assert not window._btn_recolor_pick.isChecked()
+        assert window._combo_bg_mode.currentData() == "none"
+        assert export_colors() == ((30, 60, 220), (220, 30, 30))
+
+        # Clicking the same region again edits it instead of adding a second entry
+        chosen = QColor(20, 180, 90)
+        click_region(0.3, 0.6)
+        assert len(window._recolor_rules) == 1
+        assert export_colors() == ((20, 180, 90), (220, 30, 30))
+
+        window._check_recolor_contiguous.setChecked(False)
+        assert export_colors() == ((20, 180, 90), (20, 180, 90))
+
+        window._btn_recolor_remove.click()
+        assert export_colors() == ((220, 30, 30), (220, 30, 30))
+
+        # Both pick modes exclude each other, and a new image starts without rules
+        window._btn_recolor_pick.click()
+        window._action_pipette.setChecked(True)
+        assert not window._btn_recolor_pick.isChecked()
+        assert window._canvas._pipette_active
+        click_region(0.25, 0.5)
+        window.load_image(sample)
+        assert window._recolor_rules == []
+    finally:
+        window.close()

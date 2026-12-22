@@ -92,6 +92,7 @@ class InteractivePreviewWidget(QWidget):
 
     file_dropped = Signal(Path)
     color_picked = Signal(int, int, int)
+    point_picked = Signal(float, float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -162,6 +163,7 @@ class InteractivePreviewWidget(QWidget):
                 px = min(self._pil_image.width - 1, max(0, int(rel_x * self._pil_image.width)))
                 py = min(self._pil_image.height - 1, max(0, int(rel_y * self._pil_image.height)))
                 rgb = self._pil_image.convert("RGB").getpixel((px, py))
+                self.point_picked.emit(rel_x, rel_y)
                 self.color_picked.emit(int(rgb[0]), int(rgb[1]), int(rgb[2]))
                 return
         super().mousePressEvent(event)

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -40,6 +41,7 @@ from src.core.processor import (
     generate_icon_sizes,
     process_master_image,
 )
+from src.core.recolor import RGB, RecolorRule, color_region_mask, seed_to_pixel
 from src.core.svg_loader import (
     SvgRenderError,
     is_svg_markup,
@@ -106,6 +108,7 @@ class MainWindow(QMainWindow):
         self._backplate_color: tuple[int, int, int, int] = (30, 41, 59, 255)
         self._stroke_color: tuple[int, int, int, int] = (255, 255, 255, 255)
         self._svg_color: tuple[int, int, int, int] = (255, 255, 255, 255)
+        self._recolor_rules: list[RecolorRule] = []
         self._show_original = False
 
         self._preview_timer = QTimer(self)
@@ -198,7 +201,10 @@ class MainWindow(QMainWindow):
         self._canvas = InteractivePreviewWidget(left_panel)
         self._canvas.file_dropped.connect(self.load_file)
         self._canvas.color_picked.connect(self._on_canvas_color_picked)
+        self._canvas.point_picked.connect(self._on_canvas_point_picked)
         left_layout.addWidget(self._canvas, stretch=1)
+
+        left_layout.addWidget(self._build_recolor_group(left_panel))
 
         self._context_bar = RealContextPreviewBar(left_panel)
         self._context_bar.background_changed.connect(self._on_preview_bg_changed)
@@ -270,6 +276,58 @@ class MainWindow(QMainWindow):
         self._check_contiguous.setChecked(True)
         self._check_contiguous.toggled.connect(self._on_setting_changed)
         form.addRow("", self._check_contiguous)
+
+        return group
+
+    def _build_recolor_group(self, parent: QWidget) -> QGroupBox:
+        group = QGroupBox("Farbbereiche umfärben", parent)
+        form = QFormLayout(group)
+        form.setVerticalSpacing(6)
+        self._recolor_form = form
+
+        pick_row = QHBoxLayout()
+        self._btn_recolor_pick = QPushButton("Bereich anklicken", group)
+        self._btn_recolor_pick.setCheckable(True)
+        self._btn_recolor_pick.setToolTip(
+            "Farbbereich im Originalbild anklicken und eine neue Farbe dafür wählen"
+        )
+        self._btn_recolor_pick.toggled.connect(self._on_recolor_pick_toggled)
+        self._combo_recolor = QComboBox(group)
+        self._combo_recolor.setToolTip("Umgefärbten Bereich zum Bearbeiten auswählen")
+        self._combo_recolor.currentIndexChanged.connect(self._sync_recolor_controls)
+        pick_row.addWidget(self._btn_recolor_pick)
+        pick_row.addWidget(self._combo_recolor, stretch=1)
+        form.addRow("Bereich:", pick_row)
+
+        self._recolor_color_container = QWidget(group)
+        color_row = QHBoxLayout(self._recolor_color_container)
+        color_row.setContentsMargins(0, 0, 0, 0)
+        self._btn_recolor_color = QPushButton("Farbe", self._recolor_color_container)
+        self._btn_recolor_color.clicked.connect(self._pick_recolor_color_dialog)
+        self._btn_recolor_remove = QPushButton("Entfernen", self._recolor_color_container)
+        self._btn_recolor_remove.setToolTip("Umfärbung dieses Bereichs rückgängig machen")
+        self._btn_recolor_remove.clicked.connect(self._remove_recolor_rule)
+        color_row.addWidget(self._btn_recolor_color, stretch=1)
+        color_row.addWidget(self._btn_recolor_remove)
+        form.addRow("Neue Farbe:", self._recolor_color_container)
+
+        self._recolor_tolerance_container = QWidget(group)
+        tol_row = QHBoxLayout(self._recolor_tolerance_container)
+        tol_row.setContentsMargins(0, 0, 0, 0)
+        self._slider_recolor_tolerance = QSlider(Qt.Orientation.Horizontal, group)
+        self._slider_recolor_tolerance.setRange(0, 255)
+        self._slider_recolor_tolerance.valueChanged.connect(self._on_recolor_option_changed)
+        self._label_recolor_tolerance = QLabel("", group)
+        self._label_recolor_tolerance.setMinimumWidth(32)
+        self._check_recolor_contiguous = QCheckBox("Nur dieser Bereich", group)
+        self._check_recolor_contiguous.setToolTip(
+            "Ausschalten, um dieselbe Farbe im ganzen Bild umzufärben"
+        )
+        self._check_recolor_contiguous.toggled.connect(self._on_recolor_option_changed)
+        tol_row.addWidget(self._slider_recolor_tolerance, stretch=1)
+        tol_row.addWidget(self._label_recolor_tolerance)
+        tol_row.addWidget(self._check_recolor_contiguous)
+        form.addRow("Toleranz:", self._recolor_tolerance_container)
 
         return group
 
@@ -460,6 +518,8 @@ class MainWindow(QMainWindow):
         self._btn_export_cta.setEnabled(has_image)
         self._action_pipette.setEnabled(has_image)
         self._btn_bg_pipette.setEnabled(has_image)
+        self._btn_recolor_pick.setEnabled(has_image)
+        self._sync_recolor_controls()
 
     def _set_show_original(self, show_original: bool) -> None:
         self._show_original = show_original
@@ -477,6 +537,8 @@ class MainWindow(QMainWindow):
         if active and self._source_image is None:
             self._action_pipette.setChecked(False)
             return
+        if active:
+            self._btn_recolor_pick.setChecked(False)
         self._canvas.set_pipette_active(active)
         if active:
             self._set_show_original(True)
@@ -486,7 +548,122 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("Pipette deaktiviert.")
 
+    def _on_recolor_pick_toggled(self, active: bool) -> None:
+        if active:
+            self._action_pipette.setChecked(False)
+        self._canvas.set_pipette_active(active)
+        self._set_show_original(active)
+        self.statusBar().showMessage(
+            "Farbbereich im Originalbild anklicken, der umgefärbt werden soll."
+            if active
+            else "Bereichsauswahl beendet."
+        )
+
+    def _on_canvas_point_picked(self, rel_x: float, rel_y: float) -> None:
+        if not self._btn_recolor_pick.isChecked() or self._source_image is None:
+            return
+        self._btn_recolor_pick.setChecked(False)
+
+        seed = (rel_x, rel_y)
+        pixel = seed_to_pixel(seed, self._source_image.size)
+        r, g, b, a = self._source_image.getpixel(pixel)
+        if a == 0:
+            self.statusBar().showMessage("Diese Stelle ist transparent und hat keine Farbe.")
+            return
+
+        # Later rules win, so search backwards for the one that is visible at this point.
+        for idx in reversed(range(len(self._recolor_rules))):
+            if color_region_mask(self._source_image, self._recolor_rules[idx]).getpixel(pixel):
+                self._combo_recolor.setCurrentIndex(idx)
+                self._pick_recolor_color_dialog()
+                return
+
+        target = self._ask_recolor_target((r, g, b))
+        if target is None:
+            return
+        rule = RecolorRule((r, g, b), target, contiguous=True, seed=seed)
+        self._recolor_rules.append(rule)
+        self._refresh_recolor_list(len(self._recolor_rules) - 1)
+        self._schedule_preview_update()
+        self.statusBar().showMessage(f"Farbbereich #{r:02X}{g:02X}{b:02X} umgefärbt.")
+
+    def _ask_recolor_target(self, initial: RGB) -> RGB | None:
+        chosen = QColorDialog.getColor(QColor(*initial), self, "Neue Farbe für den Bereich wählen")
+        return (chosen.red(), chosen.green(), chosen.blue()) if chosen.isValid() else None
+
+    def _pick_recolor_color_dialog(self) -> None:
+        idx = self._combo_recolor.currentIndex()
+        if idx < 0:
+            return
+        target = self._ask_recolor_target(self._recolor_rules[idx].target_color)
+        if target is not None:
+            self._recolor_rules[idx] = replace(self._recolor_rules[idx], target_color=target)
+            self._refresh_recolor_list(idx)
+            self._schedule_preview_update()
+
+    def _on_recolor_option_changed(self) -> None:
+        idx = self._combo_recolor.currentIndex()
+        if idx < 0:
+            return
+        self._recolor_rules[idx] = replace(
+            self._recolor_rules[idx],
+            tolerance=self._slider_recolor_tolerance.value(),
+            contiguous=self._check_recolor_contiguous.isChecked(),
+        )
+        self._sync_recolor_controls()
+        self._schedule_preview_update()
+
+    def _remove_recolor_rule(self) -> None:
+        idx = self._combo_recolor.currentIndex()
+        if idx < 0:
+            return
+        del self._recolor_rules[idx]
+        self._refresh_recolor_list(min(idx, len(self._recolor_rules) - 1))
+        self._schedule_preview_update()
+
+    def _clear_recolor_rules(self) -> None:
+        self._btn_recolor_pick.setChecked(False)
+        self._recolor_rules.clear()
+        self._refresh_recolor_list(-1)
+
+    def _refresh_recolor_list(self, selected: int) -> None:
+        self._combo_recolor.blockSignals(True)
+        self._combo_recolor.clear()
+        for number, rule in enumerate(self._recolor_rules, start=1):
+            swatch = QPixmap(16, 16)
+            swatch.fill(QColor(*rule.target_color))
+            source, target = (
+                f"#{r:02X}{g:02X}{b:02X}" for r, g, b in (rule.source_color, rule.target_color)
+            )
+            self._combo_recolor.addItem(QIcon(swatch), f"{number}: {source} → {target}")
+        self._combo_recolor.setCurrentIndex(selected)
+        self._combo_recolor.blockSignals(False)
+        self._sync_recolor_controls()
+
+    def _sync_recolor_controls(self) -> None:
+        idx = self._combo_recolor.currentIndex()
+        has_rule = idx >= 0
+        self._combo_recolor.setEnabled(has_rule)
+        self._recolor_form.setRowVisible(self._recolor_color_container, has_rule)
+        self._recolor_form.setRowVisible(self._recolor_tolerance_container, has_rule)
+        if not has_rule:
+            return
+
+        rule = self._recolor_rules[idx]
+        for widget in (self._slider_recolor_tolerance, self._check_recolor_contiguous):
+            widget.blockSignals(True)
+        self._slider_recolor_tolerance.setValue(rule.tolerance)
+        self._check_recolor_contiguous.setChecked(rule.contiguous)
+        for widget in (self._slider_recolor_tolerance, self._check_recolor_contiguous):
+            widget.blockSignals(False)
+        self._label_recolor_tolerance.setText(str(rule.tolerance))
+        r, g, b = rule.target_color
+        self._btn_recolor_color.setStyleSheet(_color_swatch_style(rule.target_color))
+        self._btn_recolor_color.setText(f"#{r:02X}{g:02X}{b:02X}")
+
     def _on_canvas_color_picked(self, r: int, g: int, b: int) -> None:
+        if not self._action_pipette.isChecked():
+            return
         self._bg_target_color = (r, g, b)
         idx = self._combo_bg_mode.findData("color")
         if idx >= 0:
@@ -559,6 +736,12 @@ class MainWindow(QMainWindow):
         except SvgRenderError:
             return
         self._source_image = rendered
+        # The SVG color changes the original colors, so read them again at the picked points.
+        for idx, rule in enumerate(self._recolor_rules):
+            if rule.seed is not None:
+                color = rendered.getpixel(seed_to_pixel(rule.seed, rendered.size))[:3]
+                self._recolor_rules[idx] = replace(rule, source_color=color)
+        self._refresh_recolor_list(self._combo_recolor.currentIndex())
         preview = rendered.copy()
         if max(preview.width, preview.height) > 1024:
             preview.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
@@ -630,6 +813,7 @@ class MainWindow(QMainWindow):
             bg_target_color=self._bg_target_color if bg_mode == "color" else None,
             bg_tolerance=self._slider_tolerance.value(),
             bg_contiguous=self._check_contiguous.isChecked(),
+            recolor_rules=tuple(self._recolor_rules),
             auto_trim=self._check_auto_trim.isChecked(),
             crop_mode=crop_mode,
             padding_percent=self._slider_padding.value(),
@@ -651,6 +835,7 @@ class MainWindow(QMainWindow):
         self._stroke_color = (255, 255, 255, 255)
         self._svg_color = (255, 255, 255, 255)
 
+        self._clear_recolor_rules()
         self._combo_bg_mode.setCurrentIndex(0)
         self._slider_tolerance.setValue(30)
         self._check_contiguous.setChecked(True)
@@ -698,6 +883,7 @@ class MainWindow(QMainWindow):
         )
         self._image_info_label.setText(f"{source_name} ({size_suffix})")
         self._action_pipette.setChecked(False)
+        self._clear_recolor_rules()
         self._set_show_original(False)
         self._sync_control_states()
         self._update_preview_now()

@@ -11,6 +11,8 @@ from typing import Literal
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
+from src.core.recolor import RecolorRule, recolor_regions
+
 ALL_ICO_SIZES: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)
 PRESET_WINDOWS: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)
 PRESET_FAVICON: tuple[int, ...] = (16, 32, 48)
@@ -29,6 +31,7 @@ class IconConfig:
     bg_target_color: tuple[int, int, int] | None = None
     bg_tolerance: int = 30
     bg_contiguous: bool = True
+    recolor_rules: tuple[RecolorRule, ...] = ()
     auto_trim: bool = True
     crop_mode: CropMode = "fit"
     padding_percent: int = 8
@@ -266,6 +269,7 @@ def process_master_image(
 ) -> Image.Image:
     """Run the full icon preparation pipeline and return a square RGBA master image."""
     prepared = ImageOps.exif_transpose(image).convert("RGBA")
+    recolored = recolor_regions(prepared, config.recolor_rules)
 
     if config.bg_removal_mode != "none":
         prepared = remove_background(
@@ -275,6 +279,11 @@ def process_master_image(
             tolerance=config.bg_tolerance,
             contiguous=config.bg_contiguous,
         )
+
+    # Background removal matches the original colors, so only its alpha is taken over.
+    if config.recolor_rules:
+        recolored.putalpha(prepared.getchannel("A"))
+        prepared = recolored
 
     if config.auto_trim:
         prepared = trim_transparent(prepared)
