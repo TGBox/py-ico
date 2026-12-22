@@ -6,6 +6,7 @@ Eine schlanke Python-Desktop-App und CLI-Anwendung, um aus beliebigen Eingabebil
 
 - **Flexible Eingabe:** Bild öffnen, per Drag & Drop ins Fenster ziehen oder direkt mit `Strg+V` aus der Zwischenablage einfügen.
 - **Hintergrundentfernung:** Automatische Erkennung der Bildecken oder exakte Farbauswahl per Pipette/Farbwähler mit weicher Kante und Toleranzregler.
+- **Farbbereiche umfärben:** Bereich im Bild anklicken und neue Farbe wählen; Schattierungen und weiche Kanten bleiben erhalten. Wahlweise nur der angeklickte Bereich oder dieselbe Farbe im ganzen Bild.
 - **Geometrie & Zuschnitt:** Auto-Trim (leere Ränder entfernen), `Fit`/`Fill`-Einpassung und prozentualer Innenabstand (Padding).
 - **Form & Dark-Mode-Kontrast:** Form-Masken (`Abgerundet`, `Squircle`, `Kreis`), optionale Hintergrund-Kachel (Backplate) und Außenkontur (Stroke).
 - **Echtgrößen-Vorschau:** Live-Vorschau in `16×16` bis `256×256` auf umschaltbarem dunklem, hellem und Schachbrett-Hintergrund.
@@ -29,7 +30,9 @@ py-ico/
 ├── src/
 │   ├── core/
 │   │   ├── __init__.py
-│   │   └── processor.py
+│   │   ├── processor.py
+│   │   ├── recolor.py
+│   │   └── svg_loader.py
 │   ├── gui/
 │   │   ├── __init__.py
 │   │   ├── app.py
@@ -44,7 +47,9 @@ py-ico/
 │   ├── test_cli.py
 │   ├── test_gui.py
 │   ├── test_main.py
-│   └── test_processor.py
+│   ├── test_processor.py
+│   ├── test_recolor.py
+│   └── test_svg_loader.py
 ├── build.py
 ├── pyproject.toml
 └── README.md
@@ -84,4 +89,7 @@ uv run py-ico logo.png -o app.ico --bg-mode corners --shape squircle --stroke "#
 
 # Web-Favicon (16, 32, 48 px) mit fester Hintergrundfarbe und quadratischem Zuschnitt
 uv run py-ico foto.jpg -o favicon.ico --crop fill --padding 0 --shape rounded --preset favicon
+
+# Blau zu Grün und Weiß zu Gelb umfärben (bildweit)
+uv run py-ico logo.png -o app.ico --recolor "#2563EB=#10B981" --recolor "#FFFFFF=#FACC15"
 ```
