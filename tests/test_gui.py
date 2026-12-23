@@ -242,3 +242,72 @@ def test_recolor_region_by_clicking(
         assert window._recolor_rules == []
     finally:
         window.close()
+
+
+def test_app_icon_loading_and_fallbacks(
+    qt_app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtGui import QIcon, QPixmap
+
+    from src.gui import main_window
+
+    icon_path = Path(__file__).resolve().parents[1] / "assets" / "py-ico.ico"
+    assert icon_path.is_file()
+
+    window = main_window.MainWindow()
+    try:
+        assert not window.windowIcon().isNull()
+        assert len(window.windowIcon().availableSizes()) > 0
+    finally:
+        window.close()
+
+    loaded = main_window.load_app_icon(icon_path)
+    assert not loaded.isNull()
+    assert len(loaded.availableSizes()) > 0
+
+    # Fall back to Pillow when QIcon(path) reports non-null with no available sizes
+    monkeypatch.setattr(main_window, "QIcon", _make_no_size_file_qicon(QIcon))
+    fallback = main_window.load_app_icon(icon_path)
+    assert not fallback.isNull()
+    assert len(fallback.availableSizes()) > 0
+
+    # Fall back to QFileIconProvider on frozen Windows builds without an external .ico file
+    pixmap = QPixmap(16, 16)
+    pixmap.fill()
+    provider_icon = QIcon(pixmap)
+
+    class _FakeIconProvider:
+        def icon(self, _info: object) -> QIcon:
+            return provider_icon
+
+    monkeypatch.setattr(main_window, "get_app_icon_path", lambda: None)
+    monkeypatch.setattr(main_window.sys, "platform", "win32")
+    monkeypatch.setattr(main_window.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(main_window, "QFileIconProvider", _FakeIconProvider)
+
+    exe_icon = main_window.load_app_icon()
+    assert not exe_icon.isNull()
+    assert len(exe_icon.availableSizes()) > 0
+
+
+def _make_no_size_file_qicon(real_qicon: type) -> type:
+    class _EmptySizesIcon:
+        def isNull(self) -> bool:
+            return False
+
+        def availableSizes(self) -> list[object]:
+            return []
+
+    class _StubIcon:
+        def __new__(cls, *args: object) -> object:
+            if len(args) == 1 and isinstance(args[0], str):
+                return _EmptySizesIcon()
+            return real_qicon(*args)
+
+    return _StubIcon
+
+
+def test_pyico_spec_bundles_app_icon() -> None:
+    spec_text = (Path(__file__).resolve().parents[1] / "pyIco.spec").read_text(encoding="utf-8")
+    assert "assets/py-ico.ico" in spec_text
+    assert "datas=[('assets/py-ico.ico', 'assets')]" in spec_text

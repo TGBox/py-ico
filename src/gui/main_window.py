@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QFileInfo, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QComboBox,
     QFileDialog,
+    QFileIconProvider,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -54,6 +55,7 @@ from src.gui.widgets import (
     InteractivePreviewWidget,
     PreviewBgMode,
     RealContextPreviewBar,
+    pil_to_qimage,
     qimage_to_pil,
 )
 
@@ -67,14 +69,49 @@ PRESET_MAP: dict[str, tuple[int, ...]] = {
 
 def get_app_icon_path() -> Path | None:
     """Return the path to assets/py-ico.ico in dev or PyInstaller bundle mode."""
-    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
-    bundled = base_dir / "assets" / "py-ico.ico"
-    if bundled.is_file():
-        return bundled
-    cwd_fallback = Path.cwd() / "assets" / "py-ico.ico"
-    if cwd_fallback.is_file():
-        return cwd_fallback
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "py-ico.ico")
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "assets" / "py-ico.ico")
+    candidates.append(Path(__file__).resolve().parents[2] / "assets" / "py-ico.ico")
+    candidates.append(Path.cwd() / "assets" / "py-ico.ico")
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
     return None
+
+
+def _load_ico_with_pillow(icon_path: Path) -> QIcon:
+    """Decode an .ico file via Pillow as a fallback when Qt's qico plugin is unavailable."""
+    try:
+        with Image.open(icon_path) as image:
+            pixmap = QPixmap.fromImage(pil_to_qimage(image))
+    except (OSError, UnidentifiedImageError):
+        return QIcon()
+    return QIcon(pixmap) if not pixmap.isNull() else QIcon()
+
+
+def load_app_icon(icon_path: Path | None = None) -> QIcon:
+    """Load the application icon with Pillow and embedded Windows .exe fallbacks."""
+    resolved = icon_path if icon_path is not None else get_app_icon_path()
+    if resolved is not None and resolved.is_file():
+        icon = QIcon(str(resolved))
+        # QIcon(filename).isNull() can stay False even if the qico plugin fails to decode.
+        if not icon.isNull() and bool(icon.availableSizes()):
+            return icon
+        fallback = _load_ico_with_pillow(resolved)
+        if not fallback.isNull():
+            return fallback
+
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        exe_icon = QFileIconProvider().icon(QFileInfo(sys.executable))
+        if not exe_icon.isNull():
+            return exe_icon
+
+    return QIcon()
 
 
 def _color_swatch_style(color: tuple[int, int, int, int] | tuple[int, int, int]) -> str:
@@ -94,9 +131,9 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("py-ico – Icon Generator")
         self.resize(1260, 820)
-        icon_path = get_app_icon_path()
-        if icon_path is not None:
-            self.setWindowIcon(QIcon(str(icon_path)))
+        app_icon = load_app_icon()
+        if not app_icon.isNull():
+            self.setWindowIcon(app_icon)
 
         self._source_image: Image.Image | None = None
         self._preview_source: Image.Image | None = None

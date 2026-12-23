@@ -3,10 +3,11 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from src.gui.main_window import MainWindow, get_app_icon_path
+from src.gui.main_window import MainWindow, load_app_icon
+
+APP_USER_MODEL_ID = "py-ico.desktop"
 
 APP_STYLESHEET = """
 QMainWindow, QWidget {
@@ -89,18 +90,31 @@ QStatusBar {
 """
 
 
+def _set_windows_app_user_model_id() -> None:
+    """Register an explicit AppUserModelID so Windows binds the taskbar icon correctly."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except (AttributeError, OSError):
+        pass
+
+
 def run_gui(argv: Sequence[str] | None = None) -> int:
     """Create the Qt application, show MainWindow, and enter the event loop."""
     app = QApplication.instance()
     owns_app = app is None
     if app is None:
+        _set_windows_app_user_model_id()
         app = QApplication(list(sys.argv if argv is None else argv))
         app.setApplicationName("py-ico")
         app.setStyle("Fusion")
         app.setStyleSheet(APP_STYLESHEET)
-        icon_path = get_app_icon_path()
-        if icon_path is not None:
-            app.setWindowIcon(QIcon(str(icon_path)))
+        app_icon = load_app_icon()
+        if not app_icon.isNull():
+            app.setWindowIcon(app_icon)
 
     window = MainWindow()
     window.show()
